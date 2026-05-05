@@ -1,0 +1,34 @@
+@startuml
+title Sequence Diagram
+
+== Get order list ==
+
+Operator ->> MES: open dashboard
+MES ->> "MES API": GET /orders?status=MANUFACTURING_STARTED&page=1
+"MES API" ->> Redis: GET orders:status:MANUFACTURING_STARTED:page:1
+alt Cache hit
+    Redis -->> "MES API": [order list]
+    "MES API"-->> MES: 200 OK [order list]
+else Cache miss
+    Redis -->> "MES API": null
+    "MES API" ->> "MES DB": SELECT orders WHERE status=MANUFACTURING_STARTED ORDER BY created_at DESC LIMIT 20 OFFSET 0
+    "MES DB" -->> "MES API": [order list]
+    "MES API" ->> Redis: SET orders:status:MANUFACTURING_STARTED:page:1 [order list] EX 30
+    Redis -->> "MES API": OK
+    "MES API" -->> MES: 200 OK [order list]
+end
+MES -->> Operator: [dashboard with orders]
+
+== Change order status ==
+
+Operator ->> MES: move order (<order_id>) to work
+MES ->> "MES API": PATCH /orders/<order_id> {"status": "MANUFACTURING_STARTED"}
+"MES API" ->> "MES DB": UPDATE orders SET status="MANUFACTURING_STARTED" WHERE id=<order_id>
+"MES DB" -->> "MES API": OK
+"MES API" ->> Redis: DEL orders:status:PRICE_CALCULATED:* (previous status cache)
+Redis -->> "MES API": OK
+"MES API" ->> Redis: DEL orders:status:MANUFACTURING_STARTED:* (new status cache)
+Redis -->> "MES API": OK
+"MES API" -->> MES: 200 OK
+MES -->> Operator: OK
+@enduml
